@@ -38,3 +38,23 @@ test('admin can list leads', async () => {
   assert.equal(res.body.length, 1);
   await t.close();
 });
+
+test('today count includes leads already stored in the database', async () => {
+  // 24 December 2026, 9:00 AM IST.
+  const now = new Date('2026-12-24T03:30:00.000Z');
+  const t = await startTestServer({ clock: () => now });
+
+  try {
+    t.db.prepare(`
+      INSERT INTO leads (name, email, message, created_at)
+      VALUES (?, ?, ?, ?)
+    `).run('Existing lead', 'existing@test.example', 'Hello', '2026-12-24T03:00:00.000Z');
+
+    const res = await t.request('/api/stats');
+
+    assert.equal(res.status, 200);
+    assert.equal(res.body.leadsToday, 1);
+  } finally {
+    await t.close();
+  }
+});
