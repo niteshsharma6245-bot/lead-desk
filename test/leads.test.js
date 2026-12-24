@@ -58,3 +58,32 @@ test('today count includes leads already stored in the database', async () => {
     await t.close();
   }
 });
+
+test('listing leads does not make a separate query for each lead', async () => {
+  const queries = [];
+  const t = await startTestServer({ onQuery: (sql) => queries.push(sql) });
+
+  try {
+    addUser(t.db, { id: 1, role: 'admin', team: 'sales' });
+
+    const insert = t.db.prepare(
+      'INSERT INTO leads (name, email, message, owner_id) VALUES (?, ?, ?, ?)',
+    );
+
+    for (let i = 0; i < 10; i++) {
+      insert.run(`Lead ${i}`, `lead${i}@test.example`, 'Hello', 1);
+    }
+
+    const res = await t.request('/api/leads', { userId: 1 });
+
+    assert.equal(res.status, 200);
+    assert.equal(res.body.length, 10);
+    assert.equal(res.body[0].owner_name, 'User 1');
+    assert.equal(res.body[0].notes_count, 0);
+
+    // Allow one user lookup and a small fixed number of lead queries.
+    assert.ok(queries.length <= 4, `Expected at most 4 queries, got ${queries.length}`);
+  } finally {
+    await t.close();
+  }
+});
