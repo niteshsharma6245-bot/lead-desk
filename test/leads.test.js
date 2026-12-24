@@ -87,3 +87,54 @@ test('listing leads does not make a separate query for each lead', async () => {
     await t.close();
   }
 });
+
+test('manager can list only leads from their own team', async () => {
+  const t = await startTestServer();
+
+  try {
+    addUser(t.db, { id: 1, role: 'manager', team: 'sales' });
+
+    const insert = t.db.prepare(
+      'INSERT INTO leads (name, email, message, team) VALUES (?, ?, ?, ?)',
+    );
+
+    insert.run('Sales lead', 'sales@test.example', 'Hello', 'sales');
+    insert.run('Accounts lead', 'accounts@test.example', 'Hello', 'accounts');
+
+    const res = await t.request('/api/leads', { userId: 1 });
+
+    assert.equal(res.status, 200);
+    assert.equal(res.body.length, 1);
+    assert.equal(res.body[0].name, 'Sales lead');
+  } finally {
+    await t.close();
+  }
+});
+
+test('manager cannot view or add notes to another team’s lead', async () => {
+  const t = await startTestServer();
+
+  try {
+    addUser(t.db, { id: 1, role: 'manager', team: 'sales' });
+
+    const result = t.db.prepare(
+      'INSERT INTO leads (name, email, message, team) VALUES (?, ?, ?, ?)',
+    ).run('Accounts lead', 'accounts@test.example', 'Hello', 'accounts');
+
+    const id = Number(result.lastInsertRowid);
+
+    const view = await t.request(`/api/leads/${id}`, { userId: 1 });
+    assert.equal(view.status, 404);
+
+    const addNote = await t.request(`/api/leads/${id}/notes`, {
+      method: 'POST',
+      userId: 1,
+      body: { text: 'Should not be added' },
+    });
+    assert.equal(addNote.status, 404);
+
+    assert.equal(t.db.prepare('SELECT COUNT(*) AS n FROM notes').get().n, 0);
+  } finally {
+    await t.close();
+  }
+});
